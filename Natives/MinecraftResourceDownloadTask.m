@@ -42,15 +42,30 @@
 
 // Add file to the queue
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
-    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path alreadyValid:[self checkSHA:sha forFile:path altName:altName] success:success];
+    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path
+                       alreadyValid:[self checkSHA:sha forFile:path altName:altName]
+                      requiresAccess:YES success:success];
+}
+
+// Public Mojang metadata, libraries, and asset files can be fetched for a local profile.
+// This does not authorize or download the paid Minecraft client JAR.
+- (NSURLSessionDownloadTask *)createPublicResourceDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
+    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path
+                       alreadyValid:[self checkSHA:sha forFile:path altName:altName]
+                      requiresAccess:NO success:success];
 }
 
 // Same as above, for callers that already verified the file (e.g. the parallel pre-pass)
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path alreadyValid:(BOOL)valid success:(void (^)())success {
+    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path
+                       alreadyValid:valid requiresAccess:YES success:success];
+}
+
+- (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path alreadyValid:(BOOL)valid requiresAccess:(BOOL)requiresAccess success:(void (^)())success {
     if (valid) {
         if (success) success();
         return nil;
-    } else if (![self checkAccessWithDialog:YES]) {
+    } else if (requiresAccess && ![self checkAccessWithDialog:YES]) {
         return nil;
     }
 
@@ -157,7 +172,7 @@
     NSString *sha = url.stringByDeletingLastPathComponent.lastPathComponent;
     NSUInteger size = [version[@"size"] unsignedLongLongValue];
 
-    NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:path success:completionBlock];
+    NSURLSessionDownloadTask *task = [self createPublicResourceDownloadTask:url size:size sha:sha altName:nil toPath:path success:completionBlock];
     [task resume];
 }
 
@@ -174,7 +189,7 @@
     NSString *url = assetIndex[@"url"];
     NSString *sha = url.stringByDeletingLastPathComponent.lastPathComponent;
     NSUInteger size = [assetIndex[@"size"] unsignedLongLongValue];
-    NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:name toPath:path success:^{
+    NSURLSessionDownloadTask *task = [self createPublicResourceDownloadTask:url size:size sha:sha altName:name toPath:path success:^{
         self.metadata[@"assetIndexObj"] = parseJSONFromFile(path);
         success();
     }];
@@ -198,7 +213,7 @@
     NSMutableArray *tasks = [NSMutableArray new];
     for (NSUInteger i = 0; i < count; i++) {
         NSDictionary *entry = entries[i];
-        NSURLSessionDownloadTask *task = [self createDownloadTask:entry[@"url"] size:[entry[@"size"] unsignedLongLongValue] sha:entry[@"sha"] altName:entry[@"name"] toPath:entry[@"path"] alreadyValid:valid[i] success:nil];
+        NSURLSessionDownloadTask *task = [self createDownloadTask:entry[@"url"] size:[entry[@"size"] unsignedLongLongValue] sha:entry[@"sha"] altName:entry[@"name"] toPath:entry[@"path"] alreadyValid:valid[i] requiresAccess:NO success:nil];
         if (task) {
             [tasks addObject:task];
         } else if (self.progress.cancelled) {
