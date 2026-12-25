@@ -42,15 +42,30 @@
 
 // Add file to the queue
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
-    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path alreadyValid:[self checkSHA:sha forFile:path altName:altName] success:success];
+    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path
+                       alreadyValid:[self checkSHA:sha forFile:path altName:altName]
+                      requiresAccess:YES success:success];
+}
+
+// Public Mojang metadata, libraries, and asset files can be fetched for a local profile.
+// This does not authorize or download the paid Minecraft client JAR.
+- (NSURLSessionDownloadTask *)createPublicResourceDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
+    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path
+                       alreadyValid:[self checkSHA:sha forFile:path altName:altName]
+                      requiresAccess:NO success:success];
 }
 
 // Same as above, for callers that already verified the file (e.g. the parallel pre-pass)
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path alreadyValid:(BOOL)valid success:(void (^)())success {
+    return [self createDownloadTask:url size:size sha:sha altName:altName toPath:path
+                       alreadyValid:valid requiresAccess:YES success:success];
+}
+
+- (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path alreadyValid:(BOOL)valid requiresAccess:(BOOL)requiresAccess success:(void (^)())success {
     if (valid) {
         if (success) success();
         return nil;
-    } else if (![self checkAccessWithDialog:YES]) {
+    } else if (requiresAccess && ![self checkAccessWithDialog:YES]) {
         return nil;
     }
 
@@ -157,7 +172,7 @@
     NSString *sha = url.stringByDeletingLastPathComponent.lastPathComponent;
     NSUInteger size = [version[@"size"] unsignedLongLongValue];
 
-    NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:path success:completionBlock];
+    NSURLSessionDownloadTask *task = [self createPublicResourceDownloadTask:url size:size sha:sha altName:nil toPath:path success:completionBlock];
     [task resume];
 }
 
@@ -174,7 +189,7 @@
     NSString *url = assetIndex[@"url"];
     NSString *sha = url.stringByDeletingLastPathComponent.lastPathComponent;
     NSUInteger size = [assetIndex[@"size"] unsignedLongLongValue];
-    NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:name toPath:path success:^{
+    NSURLSessionDownloadTask *task = [self createPublicResourceDownloadTask:url size:size sha:sha altName:name toPath:path success:^{
         self.metadata[@"assetIndexObj"] = parseJSONFromFile(path);
         success();
     }];
@@ -198,7 +213,9 @@
     NSMutableArray *tasks = [NSMutableArray new];
     for (NSUInteger i = 0; i < count; i++) {
         NSDictionary *entry = entries[i];
-        NSURLSessionDownloadTask *task = [self createDownloadTask:entry[@"url"] size:[entry[@"size"] unsignedLongLongValue] sha:entry[@"sha"] altName:entry[@"name"] toPath:entry[@"path"] alreadyValid:valid[i] success:nil];
+        // Public libraries/assets do not require ownership; the client JAR is explicitly marked.
+        BOOL requiresAccess = [entry[@"requiresAccess"] boolValue];
+        NSURLSessionDownloadTask *task = [self createDownloadTask:entry[@"url"] size:[entry[@"size"] unsignedLongLongValue] sha:entry[@"sha"] altName:entry[@"name"] toPath:entry[@"path"] alreadyValid:valid[i] requiresAccess:requiresAccess success:nil];
         if (task) {
             [tasks addObject:task];
         } else if (self.progress.cancelled) {
@@ -248,7 +265,9 @@ static NSDictionary *downloadEntry(NSString *url, NSUInteger size, NSString *sha
             continue;
         }
 
-        [entries addObject:downloadEntry(url, size, sha, name, path)];
+        NSMutableDictionary *entry = [downloadEntry(url, size, sha, name, path) mutableCopy];
+        entry[@"requiresAccess"] = library[@"requiresAccess"] ?: @NO;
+        [entries addObject:entry];
     }
     return [self createTasksForEntries:entries];
 }
@@ -329,7 +348,9 @@ static NSDictionary *downloadEntry(NSString *url, NSUInteger size, NSString *sha
     name = [name stringByReplacingOccurrencesOfString:@" " withString:@"_"];
     NSString *packagePath = [NSTemporaryDirectory() stringByAppendingFormat:@"/%@.zip", name];
 
-    NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
+    // Modpack archives are public community content; downloading one does not grant access
+    // to Minecraft's protected client JAR (that remains separately ownership-gated).
+    NSURLSessionDownloadTask *task = [self createPublicResourceDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
         NSString *path = [NSString stringWithFormat:@"%s/custom_gamedir/%@", getenv("GAME_DIR"), name];
         [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
     }];
@@ -374,7 +395,7 @@ static NSDictionary *downloadEntry(NSString *url, NSUInteger size, NSString *sha
     if (!accessible) {
         [self.progress cancel];
         if (show) {
-            [self finishDownloadWithErrorString:@"Minecraft can't be legally installed when logged in with a local account. Please switch to an online account to continue."];
+            [self finishDownloadWithErrorString:@"This Minecraft client file requires a Microsoft account that owns Minecraft: Java Edition. A local profile can still download public version metadata, libraries, and assets, but it cannot download the protected game client. Sign in with the owning account, or use a client JAR already installed and verified on this device."];
         }
     }
     return accessible;

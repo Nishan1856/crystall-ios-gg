@@ -20,6 +20,7 @@
 #import "CrystallLoadingView.h"
 #import "CrystallDeviceExtras.h"
 #import "TrackedTextField.h"
+#import "CrystallPadKeyboard.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 
@@ -40,6 +41,7 @@ static GameSurfaceView* pojavWindow;
 @property(nonatomic) NSDictionary* metadata;
 
 @property(nonatomic) TrackedTextField *inputTextField;
+@property(nonatomic) CrystallPadKeyboard *padKeyboard;
 @property(nonatomic) NSMutableArray* swipeableButtons;
 @property(nonatomic) ControlButton* swipingButton;
 @property(nonatomic) UITouch *primaryTouch, *hotbarTouch;
@@ -667,18 +669,20 @@ static void resumeAudio(int tries) {
 #pragma mark - Game controller
 
 - (BOOL)controllerKeyboardShown {
-    return self.inputTextField.isFirstResponder;
+    return self.padKeyboard.superview != nil || self.inputTextField.isFirstResponder;
 }
 
 - (void)controllerSetKeyboardShown:(BOOL)shown {
-    if (shown == self.inputTextField.isFirstResponder) return;
+    BOOL keyboardVisible = self.padKeyboard.superview != nil || self.inputTextField.isFirstResponder;
+    if (shown == keyboardVisible) return;
     if (shown) {
-        [self.inputTextField becomeFirstResponder];
-        // Insert an undeletable space, as the keyboard gesture does
-        self.inputTextField.text = @" ";
+        [self togglePadKeyboard];
     } else {
-        [self.inputTextField resignFirstResponder];
-        self.inputTextField.alpha = 1.0f;
+        [self.padKeyboard dismiss];
+        if (self.inputTextField.isFirstResponder) {
+            [self.inputTextField resignFirstResponder];
+            self.inputTextField.alpha = 1.0f;
+        }
     }
 }
 
@@ -983,6 +987,47 @@ static void resumeAudio(int tries) {
 
 #pragma mark - Input view stuff
 
+// Touch-first fallback keyboard. Characters go directly to GLFW, independent of
+// the hidden UITextField and the iPadOS software-keyboard presentation.
+- (void)togglePadKeyboard {
+    if (self.padKeyboard.superview) {
+        [self.padKeyboard dismiss];
+        return;
+    }
+
+    if (self.inputTextField.isFirstResponder) {
+        [self.inputTextField resignFirstResponder];
+    }
+
+    __weak SurfaceViewController *weakSelf = self;
+    CrystallPadKeyboard *keyboard = [CrystallPadKeyboard showIn:self.rootView];
+    __weak CrystallPadKeyboard *weakKeyboard = keyboard;
+    self.padKeyboard = keyboard;
+    keyboard.placeholder = @"Tap a key to type in Minecraft";
+    keyboard.currentText = ^NSString *{
+        return @"";
+    };
+    keyboard.insert = ^(NSString *text) {
+        for (NSUInteger i = 0; i < text.length; i++) {
+            CallbackBridge_nativeSendChar((jchar)[text characterAtIndex:i]);
+        }
+    };
+    keyboard.backspace = ^{
+        CallbackBridge_nativeSendKey(GLFW_KEY_BACKSPACE, 0, 1, 0);
+        CallbackBridge_nativeSendKey(GLFW_KEY_BACKSPACE, 0, 0, 0);
+    };
+    keyboard.enter = ^{
+        CallbackBridge_nativeSendKey(GLFW_KEY_ENTER, 0, 1, 0);
+        CallbackBridge_nativeSendKey(GLFW_KEY_ENTER, 0, 0, 0);
+    };
+    keyboard.closed = ^{
+        if (weakSelf.padKeyboard == weakKeyboard) {
+            weakSelf.padKeyboard = nil;
+        }
+    };
+    [keyboard refreshText];
+}
+
 -(BOOL)textFieldShouldReturn:(UITextField *)textField {
     CallbackBridge_nativeSendKey(GLFW_KEY_ENTER, 0, 1, 0);
     CallbackBridge_nativeSendKey(GLFW_KEY_ENTER, 0, 0, 0);
@@ -1000,14 +1045,7 @@ static void resumeAudio(int tries) {
             switch (keycode) {
                 case SPECIALBTN_KEYBOARD:
                     if (held == 0) {
-                        if (self.inputTextField.isFirstResponder) {
-                            [self.inputTextField resignFirstResponder];
-                            self.inputTextField.alpha = 1.0f;
-                        } else {
-                            [self.inputTextField becomeFirstResponder];
-                            // Insert an undeletable space
-                            self.inputTextField.text = @" ";
-                        }
+                        [self togglePadKeyboard];
                     }
                     break;
 

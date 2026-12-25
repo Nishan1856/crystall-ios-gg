@@ -116,6 +116,9 @@
     }
     client[@"downloads"][@"artifact"][@"path"] = [NSString stringWithFormat:@"../versions/%1$@/%1$@.jar", json[@"id"]];
     client[@"name"] = [NSString stringWithFormat:@"%@.jar", json[@"id"]];
+    // The Minecraft client JAR is the licensed game executable, unlike public libraries/assets.
+    // Keep its ownership check even when a local profile downloads public resources.
+    client[@"requiresAccess"] = @YES;
     [json[@"libraries"] addObject:client];
 
     // Parse Forge 1.17+ additional JVM Arguments
