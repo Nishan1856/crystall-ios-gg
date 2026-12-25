@@ -1,0 +1,299 @@
+package net.crystall.metal.test;
+
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import net.crystall.metal.Shaders;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.TitleScreen;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
+import net.minecraft.client.gui.screen.world.LevelLoadingScreen;
+import net.minecraft.client.gui.screen.world.WorldCreator;
+
+/** Plays the same scenes with OpenGL and with Metal: the pictures must match, the frame times are compared. */
+public class PictureTest implements FabricClientGameTest {
+    private static final Path TIMES = Path.of(System.getProperty("crystall.test.times", "times.txt"));
+    /** The CPU draws (OpenGL on GitHub's Linux machines). */
+    private static final boolean IRIS = System.getenv("CRYSTALL_IRIS") != null;
+    /** Two versions of the mod take turns on one computer: only the times count. */
+    private static final boolean COMPARE = System.getenv("CRYSTALL_COMPARE") != null;
+    private static final boolean SLOW = System.getenv("CRYSTALL_NO_TIMES") != null;
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        context.runOnClient(client -> {
+            client.options.getMaxFps().setValue(260);
+            client.options.getEnableVsync().setValue(false);
+            // The test waits for a square of chunks, the server sends a round area: with more than 6 the corners never come
+            client.options.getViewDistance().setValue(6);
+        });
+        context.waitForScreen(TitleScreen.class);
+        context.waitTicks(40);
+        picture(context, "title");
+        time(context, "title");
+        // Game and server take turns, and a server that is behind schedule does not generate chunks:
+        // nothing is drawn while the world loads
+        context.runOnClient(client -> ClientTickEvents.END_CLIENT_TICK.register(c -> {
+            if (onlyLoad || c.world == null && c.currentScreen instanceof LevelLoadingScreen) {
+                c.skipGameRender = true;
+            }
+        }));
+
+        try (TestSingleplayerContext world = context.worldBuilder().setUseConsistentSettings(false).adjustSettings(s -> {
+            s.setSeed("4242");
+            s.setGameMode(WorldCreator.Mode.CREATIVE);
+        }).create()) {
+            run(world, "time set 1000", "weather clear", "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false",
+                "kill @e[type=!player]", "execute positioned 8 0 8 positioned over motion_blocking run tp @p ~ ~5 ~ 30 20");
+            context.runOnClient(client -> {
+                client.skipGameRender = false;
+                client.player.getAbilities().flying = true;
+                client.player.sendAbilitiesUpdate();
+            });
+            chunks(context, world);
+            context.waitTicks(60);
+            if (COMPARE) {
+                time(context, "day");
+                for (String pack : Shaders.packs()) {
+                    context.runOnClient(client -> Shaders.select(pack));
+                    context.waitTicks(10);
+                    chunks(context, world);
+                    context.waitTicks(40);
+                    time(context, pack);
+                }
+                return;
+            }
+            if (Boolean.getBoolean("crystall.test.packs")) {
+                packs(context, world);
+                return;
+            }
+            picture(context, "day");
+            time(context, "day");
+
+            run(world, "execute at @p rotated ~ 0 run summon cow ^ ^-1 ^5 {NoAI:1b,NoGravity:1b}", "execute at @p rotated ~ 0 run summon ghast ^-6 ^2 ^14 {NoAI:1b}",
+                "item replace entity @p weapon.mainhand with diamond_sword[enchantments={sharpness:5}]",
+                "execute at @p rotated ~ 0 run setblock ^3 ^-1 ^5 chest", "execute at @p rotated ~ 0 run setblock ^2 ^1 ^5 red_stained_glass",
+                "execute at @p rotated ~ 0 run setblock ^-2 ^ ^4 enchanting_table", "effect give @p glowing 1 0 true");
+            context.waitTicks(40);
+            picture(context, "things");
+
+            context.setScreen(() -> new InventoryScreen(MinecraftClient.getInstance().player));
+            context.waitTicks(20);
+            picture(context, "inventory");
+            context.setScreen(() -> null);
+
+            run(world, "time set 18000", "execute at @p run tp @p ~ ~ ~ 90 -20");
+            context.waitTicks(40);
+            picture(context, "night");
+
+            run(world, "time set 12800", "execute at @p run tp @p ~ ~60 ~ 90 5", "weather rain");
+            context.waitTicks(120);
+            picture(context, "rain");
+            time(context, "rain");
+
+            run(world, "weather clear", "execute in minecraft:the_nether run tp @p 0 70 0 0 10");
+            context.waitTicks(100);
+            chunks(context, world);
+            context.waitTicks(40);
+            picture(context, "nether");
+            run(world, "execute in minecraft:the_end run tp @p 60 75 0 90 10");
+            context.waitTicks(100);
+            chunks(context, world);
+            context.waitTicks(40);
+            picture(context, "end");
+        }
+    }
+
+    private static void packs(ClientGameTestContext context, TestSingleplayerContext world) {
+        run(world, "execute at @p rotated ~ 0 run summon cow ^-1 ^1 ^6 {NoAI:1b,NoGravity:1b}", "execute at @p rotated ~ 0 run setblock ^2 ^1 ^5 red_stained_glass",
+            "execute at @p rotated ~ 0 run fill ^-5 ^-4 ^6 ^3 ^-4 ^12 water", "execute at @p rotated ~ 0 run setblock ^1 ^2 ^6 glowstone",
+            "item replace entity @p weapon.mainhand with diamond_sword");
+        lake(world);
+        for (String pack : IRIS ? irisPacks() : Shaders.packs()) {
+            String name = pack.replaceAll("-shaders?|\\.zip", "").toLowerCase();
+            run(world, "time set 3500");
+            context.runOnClient(client -> select(pack));
+            context.waitTicks(10);
+            chunks(context, world);
+            settle(context, 80);
+            picture(context, name + "-day");
+            time(context, name + " day");
+            // A lake with a shallow and a deep part, and plants: twice, to see them move
+            run(world, "execute at @p run summon marker ~ ~ ~ {Tags:[\"back\"]}", "execute at @e[tag=lake] run tp @p ~0.5 ~ ~-1.5 0 18");
+            context.waitTicks(60);
+            picture(context, name + "-lake");
+            context.waitTicks(25);
+            picture(context, name + "-lake-later");
+            // Walking shakes the view: distances have to stay right
+            fly(context, false);
+            context.getInput().holdKey(o -> o.backKey);
+            context.waitTicks(9);
+            context.takeScreenshot(name + "-lake-walking");
+            context.getInput().releaseKey(o -> o.backKey);
+            fly(context, true);
+            // From below: the surface shows the ground, and the sky through a hole
+            run(world, "execute at @e[tag=lake] run tp @p ~2 ~-5 ~9 0 -25");
+            settle(context, 40);
+            picture(context, name + "-under");
+            run(world, "tp @p @e[tag=back,limit=1]", "execute at @p run tp @p ~ ~ ~ 30 20", "kill @e[tag=back]");
+            run(world, "time set 13000");
+            settle(context, 40);
+            picture(context, name + "-evening");
+            run(world, "time set 18000");
+            settle(context, 40);
+            picture(context, name + "-night");
+        }
+        if (!IRIS) {
+            context.setScreen(() -> new net.crystall.metal.gui.ShadersScreen(null));
+            context.waitTicks(5);
+            context.takeScreenshot("menu");
+            context.setScreen(() -> net.crystall.metal.gui.PackScreen.open(null, "bsl-shaders.zip"));
+            context.waitTicks(5);
+            context.takeScreenshot("menu-pack");
+            context.setScreen(() -> null);
+        }
+        context.runOnClient(client -> select(null));
+        context.waitTicks(10);
+        chunks(context, world);
+        context.waitTicks(20);
+        picture(context, "off-again");
+    }
+
+    /** Packs follow the time of day over about a hundred frames. Iris is drawn by the processor in the test, with ten ticks in each frame. */
+    private static void settle(ClientGameTestContext context, int ticks) {
+        context.waitTicks(IRIS ? 1000 : ticks);
+    }
+
+    private static void fly(ClientGameTestContext context, boolean on) {
+        context.runOnClient(client -> {
+            client.player.getAbilities().flying = on;
+            client.player.sendAbilitiesUpdate();
+        });
+        context.waitTicks(5);
+    }
+
+    private static void lake(TestSingleplayerContext world) {
+        String at = "execute at @e[tag=lake] run ";
+        run(world, "execute at @p align xyz run summon marker ~ ~40 ~ {Tags:[\"lake\"]}",
+            at + "fill ~-14 ~-7 ~-6 ~14 ~-2 ~26 dirt", at + "fill ~-14 ~-1 ~-6 ~14 ~-1 ~26 grass_block",
+            at + "fill ~-9 ~-2 ~3 ~9 ~-2 ~20 gravel", at + "fill ~-4 ~-6 ~8 ~9 ~-6 ~15 clay", at + "fill ~-4 ~-5 ~8 ~9 ~-2 ~15 water",
+            at + "fill ~-9 ~-1 ~3 ~9 ~-1 ~20 water", at + "fill ~-14 ~ ~22 ~14 ~5 ~24 spruce_leaves[persistent=true]",
+            at + "fill ~-6 ~ ~22 ~-5 ~9 ~22 spruce_log", at + "fill ~4 ~ ~22 ~5 ~9 ~22 spruce_log",
+            at + "fill ~-4 ~ ~0 ~-1 ~ ~2 short_grass", at + "fill ~2 ~ ~1 ~4 ~ ~2 poppy", at + "setblock ~7 ~ ~2 glowstone");
+    }
+
+    private static volatile boolean onlyLoad;
+
+    /** Waits until everything in view is there and drawn. */
+    private static void chunks(ClientGameTestContext context, TestSingleplayerContext world) {
+        run(world, "tick rate 8");
+        onlyLoad = true;
+        world.getClientWorld().waitForChunksDownload(1500);
+        onlyLoad = false;
+        context.runOnClient(client -> client.skipGameRender = false);
+        try {
+            world.getClientWorld().waitForChunksRender(600);
+        } catch (AssertionError e) {
+            // Not finished: say what is left, and go on with the picture
+            context.runOnClient(client -> System.out.println("CHUNKS " + client.worldRenderer.getChunksDebugString() + ", complete " + client.worldRenderer.isTerrainRenderComplete() + ", " + client.getCurrentFps() + " fps"));
+            Thread.getAllStackTraces().forEach((thread, at) -> {
+                if (thread.getName().startsWith("Worker")) {
+                    System.out.println("CHUNKS " + thread.getName() + " " + java.util.Arrays.stream(at).limit(14).toList());
+                }
+            });
+        }
+    }
+
+    private static void picture(ClientGameTestContext context, String name) {
+        context.runOnClient(client -> client.inGameHud.getChatHud().clear(false));
+        context.waitTick();
+        context.takeScreenshot(name);
+    }
+
+    private static java.util.List<String> irisPacks() {
+        String[] files = Path.of("shaderpacks").toFile().list((d, n) -> n.endsWith(".zip"));
+        Arrays.sort(files);
+        return java.util.List.of(files);
+    }
+
+    /** With Iris (only for the pictures to compare with) or with Crystall Metal. */
+    private static void select(String pack) {
+        if (!IRIS) {
+            Shaders.select(pack);
+            return;
+        }
+        try {
+            Class<?> iris = Class.forName("net.irisshaders.iris.Iris");
+            Object config = iris.getMethod("getIrisConfig").invoke(null);
+            config.getClass().getMethod("setShadersEnabled", boolean.class).invoke(config, pack != null);
+            if (pack != null) {
+                config.getClass().getMethod("setShaderPackName", String.class).invoke(config, pack);
+            }
+            config.getClass().getMethod("save").invoke(config);
+            iris.getMethod("reload").invoke(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void run(TestSingleplayerContext world, String... commands) {
+        for (String c : commands) {
+            world.getServer().runCommand(c);
+        }
+    }
+
+    /** Whole frames, one after another, as fast as they come. */
+    private static void time(ClientGameTestContext context, String name) {
+        if (SLOW) {
+            return;
+        }
+        String line;
+        try {
+            line = context.computeOnClient(client -> {
+                Method render = MinecraftClient.class.getDeclaredMethod("render", boolean.class);
+                render.setAccessible(true);
+                // Two seconds to get going, then six seconds are measured
+                long start = System.nanoTime();
+                while (System.nanoTime() - start < 2_000_000_000L) {
+                    render.invoke(client, false);
+                }
+                Method g = null;
+                if (!"off".equals(System.getProperty("crystall.metal.lib", "off"))) {
+                    g = Class.forName("net.crystall.metal.CM").getDeclaredMethod("gpuTime");
+                    g.setAccessible(true);
+                }
+                double gpuSum = 0;  // of the newest frame that is done, looked up once per frame
+                long[] all = new long[20000];
+                int n = 0;
+                start = System.nanoTime();
+                for (long a = start; n < all.length && a - start < 6_000_000_000L; n++) {
+                    render.invoke(client, false);
+                    if (g != null) {
+                        gpuSum += (long) g.invoke(null);
+                    }
+                    long b = System.nanoTime();
+                    all[n] = b - a;
+                    a = b;
+                }
+                long[] t = Arrays.copyOf(all, n);
+                Arrays.sort(t);
+                double sum = Arrays.stream(t).sum();
+                double gpu = gpuSum / 1e6 / Math.max(n, 1);
+                return String.format("%s: %.0f fps, median %.2f ms, slowest 1%% %.2f ms, graphics chip %.2f ms%n", name, n * 1e9 / sum, t[n / 2] / 1e6, t[n * 99 / 100] / 1e6, gpu);
+            });
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        try {
+            Files.writeString(TIMES, line, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+}

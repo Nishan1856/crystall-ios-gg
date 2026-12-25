@@ -1,0 +1,85 @@
+#import "SceneDelegate.h"
+#import "CrystallPC.h"
+#import "CrystallShortcuts.h"
+#import "ios_uikit_bridge.h"
+#import "utils.h"
+
+extern UIWindow *mainWindow;
+
+@interface SceneDelegate ()
+
+@end
+
+@implementation SceneDelegate
+
+
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
+    UIWindowScene *windowScene = (UIWindowScene *)scene;
+    self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
+    self.window.frame = windowScene.coordinateSpace.bounds;
+    // Crystall's accent colour (same as the Home page): darker in light mode, lighter in dark mode
+    self.window.tintColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:201/255.0 green:154/255.0 blue:242/255.0 alpha:1]
+            : [UIColor colorWithRed:125/255.0 green:53/255.0 blue:189/255.0 alpha:1];
+    }];
+    mainWindow = self.window;
+    launchInitialViewController(self.window);
+    [self.window makeKeyAndVisible];
+    // Started from a Home Screen shortcut
+    for (UIOpenURLContext *context in connectionOptions.URLContexts) {
+        [CrystallShortcuts handleURL:context.URL];
+    }
+    [CrystallShortcuts handleLaunchURLFromContainer];
+    // Crystall for Windows, once the launcher has settled
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [CrystallPC update];
+    });
+    // Once the launcher has settled, the widgets learn about the instances
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [CrystallShortcuts exportForWidgets];
+    });
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+    for (UIOpenURLContext *context in URLContexts) {
+        [CrystallShortcuts handleURL:context.URL];
+    }
+}
+
+
+- (void)sceneDidDisconnect:(UIScene *)scene {
+    // Called as the scene is being released by the system.
+    // This occurs shortly after the scene enters the background, or when its session is discarded.
+    // Release any resources associated with this scene that can be re-created the next time the scene connects.
+    // The scene may re-connect later, as its session was not neccessarily discarded (see `application:didDiscardSceneSessions` instead).
+}
+
+
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    // Called when the scene has moved from an inactive state to an active state.
+    // Use this method to restart any tasks that were paused (or not yet started) when the scene was inactive.
+}
+
+
+- (void)sceneWillResignActive:(UIScene *)scene {
+    // Called when the scene will move from an active state to an inactive state.
+    // This may occur due to temporary interruptions (ex. an incoming phone call).
+}
+
+
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+    // Called as the scene transitions from the background to the foreground.
+    // Use this method to undo the changes made on entering the background.
+}
+
+
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+    // Called as the scene transitions from the foreground to the background.
+    // Use this method to save data, release shared resources, and store enough scene-specific state information
+    // to restore the scene back to its current state.
+    CallbackBridge_pauseGameIfNeed();
+    [CrystallShortcuts exportForWidgets];
+}
+
+@end
