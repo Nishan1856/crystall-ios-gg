@@ -348,7 +348,9 @@ static NSDictionary *downloadEntry(NSString *url, NSUInteger size, NSString *sha
     name = [name stringByReplacingOccurrencesOfString:@" " withString:@"_"];
     NSString *packagePath = [NSTemporaryDirectory() stringByAppendingFormat:@"/%@.zip", name];
 
-    NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
+    // Modpack archives are public community content; downloading one does not grant access
+    // to Minecraft's protected client JAR (that remains separately ownership-gated).
+    NSURLSessionDownloadTask *task = [self createPublicResourceDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
         NSString *path = [NSString stringWithFormat:@"%s/custom_gamedir/%@", getenv("GAME_DIR"), name];
         [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
     }];
