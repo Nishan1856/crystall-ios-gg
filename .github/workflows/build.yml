@@ -60,6 +60,17 @@ jobs:
           done
           exit 1
 
+          # fishhook is a top-level submodule used directly by CMake. Explicitly update it
+          # after the recursive retry loop so a failed nested dependency cannot leave it empty.
+          git submodule sync --recursive
+          git submodule update --init --depth 1 --jobs 4 Natives/external/fishhook
+          if [ ! -s Natives/external/fishhook/fishhook.c ]; then
+            echo "::error::fishhook submodule was not checked out (expected Natives/external/fishhook/fishhook.c)"
+            git submodule status --recursive
+            exit 1
+          fi
+          echo "fishhook source verified"
+
       - name: Select newest Xcode
         run: |
           XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
