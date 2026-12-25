@@ -52,24 +52,23 @@ jobs:
           # A download that stands still for 30 seconds is given up, or it would hang until the build's time is over
           git config --global http.lowSpeedLimit 1000
           git config --global http.lowSpeedTime 30
-          for wait in 0 15 30 60 90; do
-            sleep $wait
-            git submodule update --init --recursive --depth 1 --jobs 8 && exit 0
-            git submodule update --init --recursive --jobs 8 && exit 0
-            echo "::notice::Not every library could be fetched, trying again"
-          done
-          exit 1
-
-          # fishhook is a top-level submodule used directly by CMake. Explicitly update it
-          # after the recursive retry loop so a failed nested dependency cannot leave it empty.
           git submodule sync --recursive
-          git submodule update --init --depth 1 --jobs 4 Natives/external/fishhook
-          if [ ! -s Natives/external/fishhook/fishhook.c ]; then
-            echo "::error::fishhook submodule was not checked out (expected Natives/external/fishhook/fishhook.c)"
+          for wait in 0 15 30 60 90; do
+            sleep "$wait"
+            if git submodule update --init --recursive --depth 1 --jobs 8; then
+              # CMake compiles fishhook directly, so verify its source before accepting checkout.
+              if [ -s Natives/external/fishhook/fishhook.c ]; then
+                echo "fishhook source verified"
+                exit 0
+              fi
+              echo "::warning::Submodule update returned success but fishhook.c is missing; retrying"
+            else
+              echo "::notice::Not every library could be fetched, trying again"
+            fi
             git submodule status --recursive
-            exit 1
-          fi
-          echo "fishhook source verified"
+          done
+          echo "::error::Submodule checkout did not produce Natives/external/fishhook/fishhook.c"
+          exit 1
 
       - name: Select newest Xcode
         run: |
