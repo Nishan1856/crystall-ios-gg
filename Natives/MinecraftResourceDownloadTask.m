@@ -265,7 +265,9 @@ static NSDictionary *downloadEntry(NSString *url, NSUInteger size, NSString *sha
             continue;
         }
 
-        [entries addObject:downloadEntry(url, size, sha, name, path)];
+        NSMutableDictionary *entry = [downloadEntry(url, size, sha, name, path) mutableCopy];
+        entry[@"requiresAccess"] = library[@"requiresAccess"] ?: @NO;
+        [entries addObject:entry];
     }
     return [self createTasksForEntries:entries];
 }
