@@ -213,7 +213,9 @@
     NSMutableArray *tasks = [NSMutableArray new];
     for (NSUInteger i = 0; i < count; i++) {
         NSDictionary *entry = entries[i];
-        NSURLSessionDownloadTask *task = [self createDownloadTask:entry[@"url"] size:[entry[@"size"] unsignedLongLongValue] sha:entry[@"sha"] altName:entry[@"name"] toPath:entry[@"path"] alreadyValid:valid[i] requiresAccess:NO success:nil];
+        // Public libraries/assets do not require ownership; the client JAR is explicitly marked.
+        BOOL requiresAccess = [entry[@"requiresAccess"] boolValue];
+        NSURLSessionDownloadTask *task = [self createDownloadTask:entry[@"url"] size:[entry[@"size"] unsignedLongLongValue] sha:entry[@"sha"] altName:entry[@"name"] toPath:entry[@"path"] alreadyValid:valid[i] requiresAccess:requiresAccess success:nil];
         if (task) {
             [tasks addObject:task];
         } else if (self.progress.cancelled) {
@@ -389,7 +391,7 @@ static NSDictionary *downloadEntry(NSString *url, NSUInteger size, NSString *sha
     if (!accessible) {
         [self.progress cancel];
         if (show) {
-            [self finishDownloadWithErrorString:@"Minecraft can't be legally installed when logged in with a local account. Please switch to an online account to continue."];
+            [self finishDownloadWithErrorString:@"This Minecraft client file requires a Microsoft account that owns Minecraft: Java Edition. A local profile can still download public version metadata, libraries, and assets, but it cannot download the protected game client. Sign in with the owning account, or use a client JAR already installed and verified on this device."];
         }
     }
     return accessible;
