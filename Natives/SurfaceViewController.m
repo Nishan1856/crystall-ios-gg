@@ -1001,6 +1001,7 @@ static void resumeAudio(int tries) {
 
     __weak SurfaceViewController *weakSelf = self;
     CrystallPadKeyboard *keyboard = [CrystallPadKeyboard showIn:self.rootView];
+    __weak CrystallPadKeyboard *weakKeyboard = keyboard;
     self.padKeyboard = keyboard;
     keyboard.placeholder = @"Tap a key to type in Minecraft";
     keyboard.currentText = ^NSString *{
@@ -1020,7 +1021,7 @@ static void resumeAudio(int tries) {
         CallbackBridge_nativeSendKey(GLFW_KEY_ENTER, 0, 0, 0);
     };
     keyboard.closed = ^{
-        if (weakSelf.padKeyboard == keyboard) {
+        if (weakSelf.padKeyboard == weakKeyboard) {
             weakSelf.padKeyboard = nil;
         }
     };

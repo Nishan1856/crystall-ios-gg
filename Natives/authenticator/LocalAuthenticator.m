@@ -30,7 +30,8 @@
     }
 
     BOOL saved = [super saveChanges];
-    callback(saved ? nil : @"Could not save the local account. Check available storage and try again.", saved);
+    // BaseAuthenticator already presents the detailed filesystem error when saving fails.
+    callback(nil, saved);
 }
 
 - (void)refreshTokenWithCallback:(Callback)callback {

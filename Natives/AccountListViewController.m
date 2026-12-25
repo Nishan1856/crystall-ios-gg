@@ -218,9 +218,10 @@
             id callback = ^(id status, BOOL success) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!success) {
-                        NSString *message = [status isKindOfClass:NSString.class] ? status :
-                            @"Could not save the local account. Check available storage and try again.";
-                        showDialog(localize(@"Error", nil), message);
+                        if (status != nil) {
+                            NSString *message = [status isKindOfClass:NSString.class] ? status : [status description];
+                            showDialog(localize(@"Error", nil), message);
+                        }
                         return;
                     }
                     self.whenItemSelected();
