@@ -19,6 +19,8 @@ typedef void(^Callback)(id status, BOOL success);
 @end
 
 @interface LocalAuthenticator : BaseAuthenticator
+// Minecraft-compatible UUID for an offline profile (UUID v3 of "OfflinePlayer:<username>").
++ (NSString *)offlineUUIDForUsername:(NSString *)username;
 @end
 
 @interface MicrosoftAuthenticator : BaseAuthenticator
