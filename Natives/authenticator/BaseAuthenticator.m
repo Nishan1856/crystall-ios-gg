@@ -36,8 +36,17 @@ static BaseAuthenticator *current = nil;
     }
 
     if ([authData[@"expiresAt"] longValue] == 0) {
+        // Older Crystall local profiles used the all-zero UUID. Upgrade them to
+        // Minecraft's deterministic OfflinePlayer UUID without changing username/world data.
+        NSString *expected = [LocalAuthenticator offlineUUIDForUsername:authData[@"username"]];
+        if (![authData[@"profileId"] isEqualToString:expected]) {
+            authData[@"profileId"] = expected;
+            LocalAuthenticator *local = [[LocalAuthenticator alloc] initWithData:authData];
+            [local saveChanges];
+            return local;
+        }
         return [[LocalAuthenticator alloc] initWithData:authData];
-    } else { 
+    } else {
         return [[MicrosoftAuthenticator alloc] initWithData:authData];
     }
 }
